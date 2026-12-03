@@ -76,6 +76,79 @@ class RenameGateTest {
         assertEquals(Decision.DROP, decide(name = ""))
     }
 
+    private val allStates = listOf(
+        ThreadState.Idle, ThreadState.YourTurn(since = 5), ThreadState.NeedsYou(WaitReason.PERMISSION, 1), ThreadState.NeedsYou(WaitReason.QUESTION, 1),
+        ThreadState.NeedsYou(WaitReason.OTHER, 1), ThreadState.NeedsYou(WaitReason.TRUST, 1), ThreadState.Working, ThreadState.WorkingUnknown,
+        ThreadState.Background, ThreadState.Starting, ThreadState.NotStarted, ThreadState.RunningElsewhere(7), ThreadState.Exited,
+        ThreadState.Unknown, null,
+    )
+
+    /** What holds a waiting rename back has an answer exactly when it waits, for every look there can be. */
+    @Test
+    fun aRenameHasAHoldExactlyWhenItWaits() {
+        val flags = listOf(true, false)
+        for (state in allStates) for (runs in flags) for (alive in flags) for (clean in flags) for (vim in flags) {
+            val hold = RenameGate.hold(runs, state, alive, clean, vim)
+            val decision = decide(runsSession = runs, state = state, claudeAlive = alive, inputClean = clean, vimMode = vim)
+            assertEquals("$state runs=$runs alive=$alive clean=$clean vim=$vim", decision == Decision.WAIT, hold != null)
+        }
+    }
+
+    /** Each thing alone names itself: the rest of the look would let the rename go. */
+    @Test
+    fun eachHoldAloneNamesItself() {
+        fun hold(runs: Boolean = true, state: ThreadState? = ThreadState.Idle, alive: Boolean = true, clean: Boolean = true, vim: Boolean = false) =
+            RenameGate.hold(runs, state, alive, clean, vim)
+        assertEquals(null, hold())
+        assertEquals(RenameGate.Hold.NOT_RUNNING, hold(runs = false))
+        assertEquals(RenameGate.Hold.NOT_RUNNING, hold(alive = false))
+        for (state in listOf(ThreadState.NotStarted, ThreadState.Exited, ThreadState.RunningElsewhere(7), null)) {
+            assertEquals(state.toString(), RenameGate.Hold.NOT_RUNNING, hold(state = state))
+        }
+        assertEquals(RenameGate.Hold.VIM_MODE, hold(vim = true))
+        assertEquals(RenameGate.Hold.INPUT, hold(clean = false))
+        for (state in listOf(
+            ThreadState.Working, ThreadState.WorkingUnknown, ThreadState.Background, ThreadState.Starting, ThreadState.Unknown,
+            ThreadState.NeedsYou(WaitReason.PERMISSION, 1), ThreadState.NeedsYou(WaitReason.TRUST, 1),
+        )) {
+            assertEquals(state.toString(), RenameGate.Hold.BUSY, hold(state = state))
+        }
+    }
+
+    /**
+     * With more than one thing in the way the one the person has to act on is named: claude running elsewhere or not at
+     * all, then vim mode, then the tab's input, and only then claude's own work, which ends by itself.
+     */
+    @Test
+    fun whatThePersonMustDoComesBeforeWhatEndsByItself() {
+        assertEquals(RenameGate.Hold.NOT_RUNNING, RenameGate.hold(false, ThreadState.Working, true, false, true))
+        assertEquals(RenameGate.Hold.VIM_MODE, RenameGate.hold(true, ThreadState.Working, true, false, true))
+        assertEquals(RenameGate.Hold.INPUT, RenameGate.hold(true, ThreadState.Working, true, false, false))
+        assertEquals(RenameGate.Hold.INPUT, RenameGate.hold(true, ThreadState.NeedsYou(WaitReason.PERMISSION, 1), true, false, false))
+    }
+
+    /**
+     * What the row shows of a waiting rename on each look: the hold of a look that waits; on a look that lets it go, what
+     * it showed before, so the clock does not blink off for the second of the send; the last look's refusal once that
+     * turned one down; nothing for a name that is dropped.
+     */
+    @Test
+    fun theRowKeepsItsHoldOnTheLookThatLetsItGo() {
+        val busy = RenameGate.Hold.BUSY
+        assertEquals(RenameGate.Hold.INPUT, RenameGate.shown(busy, Decision.WAIT, RenameGate.Hold.INPUT, refused = true))
+        assertEquals(busy, RenameGate.shown(busy, Decision.SEND, null, refused = false))
+        assertEquals(null, RenameGate.shown(null, Decision.SEND, null, refused = false))
+        assertEquals(RenameGate.Hold.LAST_LOOK, RenameGate.shown(busy, Decision.SEND, null, refused = true))
+        assertEquals(null, RenameGate.shown(busy, Decision.DROP, null, refused = false))
+    }
+
+    /** Each hold says why in words for idea.log, none the same. */
+    @Test
+    fun eachHoldSaysWhyForTheLog() {
+        val why = RenameGate.Hold.entries.map { it.why }
+        assertEquals(why.toString(), why.size, why.filter { it.isNotBlank() }.toSet().size)
+    }
+
     /**
      * An Enter on a draft may send it only while claude is idle: at work it may queue it or take a suggestion into it, in
      * a dialog it answers that, and in a state Skein is unsure of either may happen.

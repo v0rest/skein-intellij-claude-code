@@ -27,6 +27,36 @@ object RenameGate {
     }
 
     /**
+     * What holds a waiting rename back ([hold]), which the thread's row and idea.log show. When more than one does, the
+     * one the person has to act on is named, before claude's own work, which ends by itself.
+     */
+    enum class Hold(
+        /** Why, in words for idea.log. */
+        val why: String,
+    ) {
+        /** The thread's claude does not run the session in its tab now: not started, ended, elsewhere, or gone. */
+        NOT_RUNNING("claude does not run the session in the thread's tab"),
+
+        /** Claude Code's input is in vim mode. */
+        VIM_MODE("Claude Code's input is in vim mode"),
+
+        /**
+         * The tab's input may hold something: keys or a paste since the last message that went, or a claude Skein started
+         * there that has had no message yet ([DraftGuard.LAUNCHED]). The next message sent from the tab clears it.
+         */
+        INPUT("the tab's input may hold something typed or pasted since the last message, or claude has had no message since it started"),
+
+        /** Claude works, asks something, starts, or is in a state Skein does not know. */
+        BUSY("claude is not idle"),
+
+        /**
+         * The gate let it go, but the checks right before the line turned it down: the last look ([lastLook]), the tab no
+         * longer ready, or the name changed meanwhile. The next look tries again.
+         */
+        LAST_LOOK("the checks right before typing it turned it down"),
+    }
+
+    /**
      * [name]: the name waiting. [runsSession]: the thread's claude, under the tab's shell, runs that session by its
      * status file. [state]: the thread's state from that status, null without a thread. [claudeAlive]: that claude is the
      * same live process now. [inputClean]: nothing was typed into the tab since the last Enter that sent it, and no key
@@ -35,8 +65,35 @@ object RenameGate {
      */
     fun decide(name: String, runsSession: Boolean, state: ThreadState?, claudeAlive: Boolean, inputClean: Boolean, vimMode: Boolean): Decision = when {
         !ClaudeRename.isAllowed(name) -> Decision.DROP
-        !vimMode && runsSession && claudeAlive && inputClean && (state == ThreadState.Idle || state is ThreadState.YourTurn) -> Decision.SEND
+        hold(runsSession, state, claudeAlive, inputClean, vimMode) == null -> Decision.SEND
         else -> Decision.WAIT
+    }
+
+    /**
+     * What holds the rename back on a look with [decide]'s parts, or null when nothing does and it may go: claude not
+     * running the session here, then vim mode, then the tab's input, then claude not idle.
+     */
+    fun hold(runsSession: Boolean, state: ThreadState?, claudeAlive: Boolean, inputClean: Boolean, vimMode: Boolean): Hold? = when {
+        !runsSession || !claudeAlive || state == null || notRunning(state) -> Hold.NOT_RUNNING
+        vimMode -> Hold.VIM_MODE
+        !inputClean -> Hold.INPUT
+        !enterMaySend(state) -> Hold.BUSY
+        else -> null
+    }
+
+    private fun notRunning(state: ThreadState): Boolean =
+        state == ThreadState.NotStarted || state == ThreadState.Exited || state is ThreadState.RunningElsewhere
+
+    /**
+     * What a thread's row shows of its waiting rename after a look ([decide], [hold]): on a look that waits, its [hold];
+     * on a look that lets it go, what it showed before ([previous]), so the clock does not blink off for the second of
+     * the send - unless the last look turned the last send of that name down ([refused]); nothing once the name is
+     * dropped. While a rename is on its way there is no look, and the row keeps what it showed.
+     */
+    fun shown(previous: Hold?, decision: Decision, hold: Hold?, refused: Boolean): Hold? = when (decision) {
+        Decision.WAIT -> hold
+        Decision.SEND -> if (refused) Hold.LAST_LOOK else previous
+        Decision.DROP -> null
     }
 
     /**

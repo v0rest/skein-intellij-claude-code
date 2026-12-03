@@ -598,8 +598,16 @@ class ArchitectureTest {
         for (line in listOf(
             "val seen = RenameGate.seen(threads)",
             "terminal.claudeSeen(seen.enterMaySend, seen.atWorkSince)",
+            "val clean = target != null && terminal.inputClean(target.tab)",
             "val vimMode = target != null && vimByThread[target.thread.id] == true",
-            "when (RenameGate.decide(name, target?.runsSession == true, target?.thread?.state, target?.claude != null, clean, vimMode)) {",
+            "val runs = target?.runsSession == true",
+            "val alive = target?.claude != null",
+            "val state = target?.thread?.state",
+            "val decision = RenameGate.decide(name, runs, state, alive, clean, vimMode)",
+            "val hold = RenameGate.hold(runs, state, alive, clean, vimMode)",
+            "val shown = RenameGate.shown(previous, decision, hold, refused = renamesRefused[sessionId] == name)",
+            "when (decision) {",
+            "for ((sessionId, hold) in renameHoldLog.look(bySession, now())) {",
             "vimByThread = latest.associate { it.id to editorMode.vim(RenameGate.folders(it)) }",
             "stillIdle = { claudeStillIdle(claude, anchor, sessionId, RenameGate.folders(target.thread)) },",
             "val vim = editorMode.vim(folders)",
@@ -630,7 +638,9 @@ class ArchitectureTest {
         for (declaration in listOf(
             "private val editorMode = ClaudeEditorModeWatch(ClaudeHome.default())", "private var vimByThread: Map<String, Boolean> = emptyMap()",
             "private var editorModeFailed = false", "private val renamesOnTheirWay = HashSet<String>()", "private var renameLookFailed = false",
-            "private var claudeSeenFailed = false",
+            "private var claudeSeenFailed = false", "private val renamesRefused = HashMap<String, String>()",
+            "private var renameHoldsBySession: Map<String, RenameGate.Hold> = emptyMap()", "private val renameHoldLog = RenameHoldLog()",
+            "private val renameHolds = MutableStateFlow<Map<String, RenameGate.Hold>>(emptyMap())",
         )) {
             assertTrue(declaration, raw.indexOf(declaration) in 0 until init)
         }

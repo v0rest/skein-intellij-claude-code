@@ -2,6 +2,7 @@ package io.github.v0rest.skein.ui
 
 import io.github.v0rest.skein.claude.WaitReason
 import io.github.v0rest.skein.threads.ContextUse
+import io.github.v0rest.skein.threads.RenameGate
 import io.github.v0rest.skein.threads.SkeinThread
 import io.github.v0rest.skein.threads.ThreadState
 import org.junit.Assert.assertEquals
@@ -51,6 +52,26 @@ class RowTextTest {
             RowText.tooltip(thread(ThreadState.Idle), context = use, now = now, lines = listOf("draft.txt", "1 commit not in main")),
         )
         assertEquals("no time known, none shown", "<html>idle<br>claude-opus-5-5 · 12 tokens in context", RowText.tooltip(thread(ThreadState.Idle), context = ContextUse("claude-opus-5-5", 12, null), now = now))
+    }
+
+    /** A rename waiting for Claude Code says what holds it back, after the state and before the model. */
+    @Test
+    fun aWaitingRenameSaysWhatHoldsItBack() {
+        val now = 1_000_000_000_000L
+        assertEquals(
+            "<html>working<br>Rename in Claude Code waits until claude is idle<br>claude-opus-5-5 · 12 tokens in context",
+            RowText.tooltip(thread(ThreadState.Working), context = ContextUse("claude-opus-5-5", 12, null), now = now, renameWait = RenameGate.Hold.BUSY),
+        )
+        assertEquals("<html>idle<br>Rename in Claude Code waits for your next message in the tab", RowText.tooltip(thread(ThreadState.Idle), renameWait = RenameGate.Hold.INPUT))
+        assertEquals("<html>idle", RowText.tooltip(thread(ThreadState.Idle), renameWait = null))
+    }
+
+    /** Each hold has words of its own, short enough to stay on one line of the tooltip. */
+    @Test
+    fun eachHoldHasItsOwnLine() {
+        val lines = RenameGate.Hold.entries.map(RowText::renameWait)
+        assertEquals(lines.toString(), RenameGate.Hold.entries.size, lines.toSet().size)
+        for (line in lines) assertTrue(line, line.startsWith("Rename in Claude Code waits") && line.length <= WorktreeBadge.MAX_CHARS)
     }
 
     @Test

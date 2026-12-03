@@ -15,6 +15,7 @@ import io.github.v0rest.skein.git.WorktreeCounts
 import io.github.v0rest.skein.settings.SkeinSettings
 import io.github.v0rest.skein.threads.ContextUse
 import io.github.v0rest.skein.threads.KeptWorktrees
+import io.github.v0rest.skein.threads.RenameGate
 import io.github.v0rest.skein.threads.SessionMarksService
 import io.github.v0rest.skein.threads.SkeinThread
 import io.github.v0rest.skein.threads.ThreadService
@@ -63,6 +64,9 @@ class ThreadListPanel(private val project: Project, parent: Disposable) {
      */
     private var contexts: Map<String, ContextUse> = emptyMap()
 
+    /** What holds back each thread's rename waiting for Claude Code, as [ThreadService.renameWaits] last said. EDT only. */
+    private var renameWaits: Map<String, RenameGate.Hold> = emptyMap()
+
     /** Puts [front] back to what [ThreadService.inFront] says a little after a click moved it ahead of the tick. EDT only. */
     private var frontCheck: Job? = null
     private val list = JBList(model).apply {
@@ -77,6 +81,7 @@ class ThreadListPanel(private val project: Project, parent: Disposable) {
                 showContext = { SkeinSettings.getInstance().state.showContext },
                 worktreeCounts = { worktreeCounts },
                 base = { project.basePath },
+                renameWaits = { renameWaits },
             ),
             headers = { headers },
         )
@@ -143,6 +148,13 @@ class ThreadListPanel(private val project: Project, parent: Disposable) {
             // a new model or context changes no thread either
             service.contexts.collect {
                 contexts = it
+                list.repaint()
+            }
+        }
+        scope.launch(Dispatchers.EDT) {
+            // a rename that waits, goes or is held back by something else changes no thread, only line 1 and the tooltip
+            service.renameWaits.collect {
+                renameWaits = it
                 list.repaint()
             }
         }

@@ -3,6 +3,7 @@ package io.github.v0rest.skein.ui
 import com.intellij.remoterobot.fixtures.CommonContainerFixture
 import com.intellij.remoterobot.fixtures.ComponentFixture
 import com.intellij.remoterobot.search.locators.byXpath
+import com.intellij.remoterobot.utils.WaitForConditionTimeoutException
 import com.intellij.remoterobot.utils.keyboard
 import com.intellij.remoterobot.utils.waitFor
 import org.junit.Assert.assertEquals
@@ -17,9 +18,11 @@ import java.time.Duration
  * Rename with "Also rename in Claude Code" in a real IDE with the user's real `claude`. A claude Skein just started counts
  * as dirty until the first turn the person starts, so each test first sends one short prompt with the robot keyboard
  * (a few tokens). Then: on the idle thread Skein types `/rename` into claude and the transcript gets the name as its
- * custom title. With a draft typed, or text pasted, into the thread's tab - after a first rename that went, so the tab
- * was clean before, and with the words seen in claude's input - a second rename is not typed while that is there. The
- * draft and the paste are never sent.
+ * custom title, and the row's tooltip no longer says a rename waits. Asked for while claude works, the rename waits and
+ * the row says until claude is idle, then it goes. With a draft typed, or text pasted, into the thread's
+ * tab - after a first rename that went, so the tab was clean before, and with the words seen in claude's input - a second
+ * rename is not typed while that is there, and the row's tooltip says it waits for the next message. The draft and the
+ * paste are never sent.
  */
 class RenameUiTest {
     private companion object {
@@ -31,6 +34,15 @@ class RenameUiTest {
          * a second, and a turn over within that second is never seen, so the tab would not count as clean after a "say ok".
          */
         const val PROMPT = "write a 150-word paragraph about rivers"
+
+        /**
+         * A prompt whose turn lasts well past the Rename dialog opened, filled and closed through the robot, which takes
+         * up to ten seconds: counting to 400 took claude six seconds on the macOS VM (2026-12-03), so this one about 25.
+         */
+        const val LONG_PROMPT = "count from 1 to 2000, one number per line, nothing else"
+
+        /** The start of the tooltip line of a rename waiting for Claude Code ([RowText.renameWait]). */
+        const val WAITS = "Rename in Claude Code waits"
     }
 
     private val demo = DemoProject()
@@ -54,8 +66,43 @@ class RenameUiTest {
         }
         // a local command: claude is idle again, and the line never went to the model as a prompt
         waitFor(Duration.ofSeconds(30), Duration.ofSeconds(1), "claude $pid idle again") { RemoteIde.sessionField(pid, "status") == "idle" }
+        // the rename went, so the row no longer says one waits
+        waitFor(Duration.ofSeconds(10), Duration.ofSeconds(1), "no waiting rename on the row") { !firstRowTooltip(list).contains(WAITS) }
         val user = Regex("\"type\"\\s*:\\s*\"user\"")
         assertTrue("the line went to the model", RemoteIde.transcript(sessionId).none { user.containsMatchIn(it) && it.contains("/rename demo-shop-ui\"") })
+    }
+
+    /**
+     * A rename asked for while claude works waits, and the row says it waits until claude is idle; once claude is, the
+     * name reaches the transcript and the row stops saying so. The thread's first message is the long prompt itself.
+     */
+    @Test
+    fun aRenameDuringATurnWaitsUntilClaudeIsIdle() {
+        val frame = RemoteIde.frame(project)
+        trustTheFolder(frame)
+        val (list, pid, sessionId) = startAnIdleThread(frame)
+        focusTheThreadsTab(frame)
+        RemoteIde.robot.keyboard {
+            enterText(LONG_PROMPT)
+            enter()
+        }
+        waitFor(Duration.ofSeconds(60), Duration.ofMillis(200), "claude $pid busy") { RemoteIde.sessionField(pid, "status") == "busy" }
+
+        renameFromTheRow(list, "demo-shop-busy")
+
+        try {
+            waitFor(Duration.ofSeconds(10), Duration.ofMillis(500), "the row saying the rename waits until claude is idle") {
+                firstRowTooltip(list).contains("$WAITS until claude is idle")
+            }
+        } catch (e: WaitForConditionTimeoutException) {
+            throw AssertionError("no waiting line; claude ${RemoteIde.sessionField(pid, "status")}, tooltip ${firstRowTooltip(list)}", e)
+        }
+        assertEquals("the turn was over before the check", "busy", RemoteIde.sessionField(pid, "status"))
+        assertTrue("the name went while claude worked", customTitles(sessionId).isEmpty())
+        waitFor(Duration.ofSeconds(180), Duration.ofSeconds(1), "the custom title in the transcript of $sessionId") {
+            customTitles(sessionId).contains("demo-shop-busy")
+        }
+        waitFor(Duration.ofSeconds(10), Duration.ofSeconds(1), "no waiting rename on the row") { !firstRowTooltip(list).contains(WAITS) }
     }
 
     @Test
@@ -147,13 +194,30 @@ class RenameUiTest {
         renameFromTheRow(list, name)
         // the Skein name shows at once, whatever Claude Code gets
         waitFor(Duration.ofSeconds(10), Duration.ofSeconds(1), "the Skein name on the row") { list.findAllText().any { it.text.contains(name) } }
+        // and the row says what the rename waits for
+        waitFor(Duration.ofSeconds(10), Duration.ofSeconds(1), "the waiting rename on the row") {
+            firstRowTooltip(list).contains("$WAITS for your next message in the tab")
+        }
         // well past the guard's pause after the last key and many looks of the thread service
         Thread.sleep(20_000)
         val lines = RemoteIde.transcript(sessionId)
         assertEquals("the rename reached the transcript with \"$left\" in the input", emptyList<String>(), lines.filter { it.contains(name) })
         assertTrue("\"$left\" went to the model", lines.none { it.contains(left) })
         assertEquals("idle", RemoteIde.sessionField(pid, "status"))
+        assertTrue("the row stopped saying the rename waits", firstRowTooltip(list).contains("$WAITS for your next message in the tab"))
     }
+
+    /**
+     * The first row's tooltip as the list's renderer gives it now, with the rename line when one waits; read on the EDT,
+     * where the list paints.
+     */
+    private fun firstRowTooltip(list: ComponentFixture): String = list.callJs<String>(
+        """
+        var m = component.getModel();
+        m.getSize() == 0 ? '' : '' + component.getCellRenderer().getListCellRendererComponent(component, m.getElementAt(0), 0, false, false).getToolTipText()
+        """,
+        true,
+    )
 
     /**
      * [PROMPT] and Enter into the thread's idle claude, then waits for its answer and for claude to be idle again: the

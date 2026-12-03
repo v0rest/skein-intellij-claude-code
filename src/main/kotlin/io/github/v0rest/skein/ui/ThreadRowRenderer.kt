@@ -8,6 +8,7 @@ import com.intellij.util.ui.UIUtil
 import io.github.v0rest.skein.git.WorktreeCounts
 import io.github.v0rest.skein.threads.ContextUse
 import io.github.v0rest.skein.threads.DisplayNames
+import io.github.v0rest.skein.threads.RenameGate
 import io.github.v0rest.skein.threads.SkeinThread
 import io.github.v0rest.skein.threads.ThreadColor
 import java.awt.Color
@@ -31,7 +32,8 @@ import javax.swing.ListCellRenderer
  * and their lines at the end of the tooltip. A long name is cut, never the counts or the age, and then leads the
  * tooltip; line 2 is cut at the row's end. One [TwoLineRow] serves every cell, and nothing here does I/O: the
  * previews and the counts are read elsewhere. An unselected coloured row draws line 2, the age and the context in the
- * list's text colour, since the grey reads poorly on its tint.
+ * list's text colour, since the grey reads poorly on its tint. While a rename waits for Claude Code ([renameWaits], by
+ * thread id) a small clock follows the name and the pin, and the tooltip says what holds it back ([RowText.renameWait]).
  */
 class ThreadRowRenderer(
     private val names: () -> Map<String, String> = { emptyMap() },
@@ -43,6 +45,7 @@ class ThreadRowRenderer(
     private val showContext: () -> Boolean = { true },
     private val worktreeCounts: () -> Map<String, WorktreeCounts> = { emptyMap() },
     private val base: () -> String? = { null },
+    private val renameWaits: () -> Map<String, RenameGate.Hold> = { emptyMap() },
     private val now: () -> Long = System::currentTimeMillis,
 ) : ListCellRenderer<SkeinThread> {
     private val row = TwoLineRow()
@@ -83,6 +86,9 @@ class ThreadRowRenderer(
         row.title.foreground = foreground
         row.pin.isVisible = thread.pinned
         row.pin.icon = if (thread.pinned) AllIcons.General.Pin_tab else null
+        val renameWait = renameWaits()[thread.id]
+        row.renameWait.isVisible = renameWait != null
+        row.renameWait.icon = if (renameWait != null) SkeinIcons.RENAME_WAITS else null
         row.age.isVisible = showAge()
         row.age.text = if (row.age.isVisible) StatusText.age(thread.stateSince, now()) else ""
         // the worktree a thread runs in, else the folder inside the project it was started in ([FolderLabel])
@@ -109,14 +115,19 @@ class ThreadRowRenderer(
             context = use,
             now = now(),
             lines = WorktreeBadge.tooltip(counts),
+            renameWait = renameWait,
         )
-        // a screen reader hears the name and the state words, whatever line 2 shows, then the worktree or folder and the preview
-        row.accessibleContext.accessibleName = listOfNotNull(shownName, StatusText.line(thread.state), mark, WorktreeBadge.spoken(counts), preview, use?.spoken).joinToString(", ")
+        // a screen reader hears the name and the state words, whatever line 2 shows, a rename that waits, then the worktree or
+        // folder and the preview
+        row.accessibleContext.accessibleName = listOfNotNull(shownName, StatusText.line(thread.state), renameWait?.let { RENAME_WAITS_SPOKEN }, mark, WorktreeBadge.spoken(counts), preview, use?.spoken).joinToString(", ")
         row.invalidate() // the next validate lays the row out for this thread, whatever the last one was
         return row
     }
 
     companion object {
+        /** What a screen reader hears of the clock after the name. */
+        const val RENAME_WAITS_SPOKEN = "rename in Claude Code waits"
+
         /** Amber: uncommitted work in a worktree, or an operation stopped half way there. */
         val WORKTREE_CHANGES_COLOR = JBColor(Color(0x9A6B00), Color(0xDDB54A))
 

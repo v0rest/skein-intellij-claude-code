@@ -13,8 +13,9 @@ import kotlin.math.min
 
 /**
  * The reused row component of the thread list, the History and the Worktrees section, laid out by hand so the title
- * gives way and the age never does. Line 1: a glyph, the title, a pin, a worktree's counts ([changes] and [ahead],
- * hidden unless shown, which keep their width like the age) and the age on the right. Line 2, small: [detail], cut at the row's end,
+ * gives way and the age never does. Line 1: a glyph, the title, a pin, a thread's [renameWait] icon (hidden unless
+ * shown), a worktree's counts ([changes] and [ahead], hidden unless shown, which keep their width like the age) and the
+ * age on the right. Line 2, small: [detail], cut at the row's end,
  * then a coloured word ([status], hidden unless shown) that keeps its width. A thread row also has [context] at the
  * right end of line 2, under the age: the model and the context in use, hidden unless shown, which keeps its width as
  * well, so the detail gives way first. A thread row may also carry a colour
@@ -25,6 +26,9 @@ internal class TwoLineRow : JPanel(null) {
     internal val glyph = JLabel()
     internal val title = textLabel()
     internal val pin = JLabel()
+
+    /** A thread's rename waiting for Claude Code, right after the pin; keeps its width as the pin does. */
+    internal val renameWait = JLabel().apply { isVisible = false }
     internal val age = textLabel()
 
     /** A worktree's uncommitted paths (`✎3`), the word of an operation in progress, or `?`; before [ahead]. */
@@ -36,7 +40,7 @@ internal class TwoLineRow : JPanel(null) {
     internal val status = textLabel().apply { isVisible = false }
     internal val context = textLabel().apply { isVisible = false }
     internal val greyLabels = arrayOf(age, detail, context)
-    private val firstLine = arrayOf(glyph, title, pin, changes, ahead, age)
+    private val firstLine = arrayOf(glyph, title, pin, renameWait, changes, ahead, age)
 
     /** The saturated colour of the stripe at the left edge, or null for a row without a colour. */
     internal var stripe: Color? = null
@@ -80,8 +84,10 @@ internal class TwoLineRow : JPanel(null) {
         }
         end -= countsRoom()
         val nameX = textStart()
-        val x = put(title, nameX, min(title.preferredSize.width, nameRoom(width)), top, line)
-        if (pin.isVisible) put(pin, x + JBUI.scale(GAP_SMALL), min(pin.preferredSize.width, end - x - JBUI.scale(GAP_SMALL)), top, line)
+        var x = put(title, nameX, min(title.preferredSize.width, nameRoom(width)), top, line)
+        for (icon in arrayOf(pin, renameWait)) {
+            if (icon.isVisible) x = put(icon, x + JBUI.scale(GAP_SMALL), min(icon.preferredSize.width, end - x - JBUI.scale(GAP_SMALL)), top, line)
+        }
         layOutSecondLine(nameX, top + line + JBUI.scale(LINE_GAP))
     }
 
@@ -119,13 +125,13 @@ internal class TwoLineRow : JPanel(null) {
 
     private fun statusGap(): Int = if (detail.text.isNullOrEmpty()) 0 else JBUI.scale(GAP_BEFORE_STATUS)
 
-    /** The width the title gets in a row [rowWidth] wide, once the age, the counts and the pin have theirs. */
+    /** The width the title gets in a row [rowWidth] wide, once the age, the counts, the pin and the rename icon have theirs. */
     internal fun nameRoom(rowWidth: Int): Int {
         var end = rowWidth - JBUI.scale(PAD_RIGHT)
         if (age.isVisible) end -= age.preferredSize.width + JBUI.scale(GAP_BEFORE_AGE)
         end -= countsRoom()
-        val pinRoom = if (pin.isVisible) JBUI.scale(GAP_SMALL) + pin.preferredSize.width else 0
-        return max(0, end - textStart() - pinRoom)
+        val iconsRoom = arrayOf(pin, renameWait).filter { it.isVisible }.sumOf { JBUI.scale(GAP_SMALL) + it.preferredSize.width }
+        return max(0, end - textStart() - iconsRoom)
     }
 
     override fun paintComponent(g: Graphics) {

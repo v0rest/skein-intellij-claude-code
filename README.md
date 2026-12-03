@@ -59,7 +59,8 @@ on a thread pins, renames, colours or closes it, and a double click on a History
 ![A worktree thread's menu in the Skein panel: Pin, Rename…, Color, Show Changes and Close](docs/images/skein-thread-menu.png)
 
 Rename… names a thread or a History session in Skein, and with Also rename in Claude Code ticked Skein types
-`/rename` into its claude too, once claude is idle and nothing was typed in its tab since your last message.
+`/rename` into its claude too, once claude is idle and nothing was typed in its tab since your last message. Until
+then a small clock sits after the thread's name, and its tooltip says what the rename waits for.
 
 ![The Rename dialog with Also rename in Claude Code ticked](docs/images/skein-rename.png)
 
