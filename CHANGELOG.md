@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/v0rest/skein-intellij-claude-code/compare/v1.5.5...v1.6.0) (2026-12-03)
+
+
+### Features
+
+* show on the thread row why a rename for Claude Code waits ([#49](https://github.com/v0rest/skein-intellij-claude-code/issues/49)) ([cca657b](https://github.com/v0rest/skein-intellij-claude-code/commit/cca657bf0d0e64ebcf6ad81754e84fc24602dbc8))
+
 ## [1.5.5](https://github.com/v0rest/skein-intellij-claude-code/compare/v1.5.4...v1.5.5) (2026-11-26)
 
 
