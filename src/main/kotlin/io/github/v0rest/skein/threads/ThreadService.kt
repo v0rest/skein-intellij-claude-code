@@ -259,6 +259,26 @@ class ThreadService(private val project: Project, private val scope: CoroutineSc
     /** Set once a look at the waiting renames failed, so a broken one does not fill the log every second; confined only. */
     private var renameLookFailed = false
 
+    /**
+     * The name, by session, whose last send the checks right before the line turned down ([RenameGate.Hold.LAST_LOOK]):
+     * the last look, the tab not ready, or the name changed meanwhile. Confined only.
+     */
+    private val renamesRefused = HashMap<String, String>()
+
+    /** What held each waiting rename back on the last look, by session, for the next one ([RenameGate.shown]); confined only. */
+    private var renameHoldsBySession: Map<String, RenameGate.Hold> = emptyMap()
+
+    /** Which of those go to idea.log; confined only. */
+    private val renameHoldLog = RenameHoldLog()
+
+    private val renameHolds = MutableStateFlow<Map<String, RenameGate.Hold>>(emptyMap())
+
+    /**
+     * What holds back the rename waiting for Claude Code of each thread that has one ([RenameGate.Hold]), by thread id;
+     * the row shows a clock while it waits. Set on every look at the waiting renames.
+     */
+    val renameWaits: StateFlow<Map<String, RenameGate.Hold>> = renameHolds.asStateFlow()
+
     /** Set once telling the key watch failed, so a service in shutdown does not fill the log on every tick; confined only. */
     private var claudeSeenFailed = false
 
@@ -1222,34 +1242,79 @@ class ThreadService(private val project: Project, private val scope: CoroutineSc
     /**
      * Types each rename waiting for Claude Code ([SessionMarks.claudeRenames]) into the claude of the thread that holds
      * its session, once [RenameGate] says so, and leaves the others waiting for the next look. A name Skein would never
-     * type stops waiting. Confined; never throws but for cancellation.
+     * type stops waiting. What holds each one back goes to the rows ([renameWaits]) and, once it lasted, to idea.log
+     * ([RenameHoldLog]); the names themselves never do. Confined; never throws but for cancellation.
      */
     private fun sendWaitingRenamesQuietly() {
         try {
             val marks = SessionMarksService.getInstance(project)
             val waiting = marks.marks.value.claudeRenames
-            if (waiting.isEmpty()) return
+            renamesRefused.entries.retainAll { (id, name) -> waiting[id] == name }
+            if (waiting.isEmpty()) {
+                showRenameHolds(emptyMap(), emptyMap(), emptyMap())
+                return
+            }
             val snapshot = snapshot()
+            val bySession = HashMap<String, RenameGate.Hold>()
+            val byThread = HashMap<String, RenameGate.Hold>()
+            val threadOf = HashMap<String, String>()
             for ((sessionId, name) in waiting) {
-                if (sessionId in renamesOnTheirWay) continue
                 val target = coordinator.renameTarget(sessionId, snapshot)
-                val clean = target != null && terminal.inputClean(target.tab)
-                val vimMode = target != null && vimByThread[target.thread.id] == true
-                when (RenameGate.decide(name, target?.runsSession == true, target?.thread?.state, target?.claude != null, clean, vimMode)) {
-                    RenameGate.Decision.WAIT -> Unit
-                    RenameGate.Decision.DROP -> {
-                        LOG.warn("Skein will not type the name waiting for session $sessionId into claude, so it stays in Skein only")
-                        marks.update { it.claudeRenameSent(sessionId, name) }
+                val previous = renameHoldsBySession[sessionId]
+                val shown = if (sessionId in renamesOnTheirWay) {
+                    previous
+                } else {
+                    // without a thread that holds the session it waits for one, and has no row to show it on
+                    val clean = target != null && terminal.inputClean(target.tab)
+                    val vimMode = target != null && vimByThread[target.thread.id] == true
+                    val runs = target?.runsSession == true
+                    val alive = target?.claude != null
+                    val state = target?.thread?.state
+                    val decision = RenameGate.decide(name, runs, state, alive, clean, vimMode)
+                    val hold = RenameGate.hold(runs, state, alive, clean, vimMode)
+                    if (decision == RenameGate.Decision.WAIT) renamesRefused -= sessionId
+                    val shown = RenameGate.shown(previous, decision, hold, refused = renamesRefused[sessionId] == name)
+                    when (decision) {
+                        RenameGate.Decision.WAIT -> Unit
+                        RenameGate.Decision.DROP -> {
+                            LOG.warn("Skein will not type the name waiting for session $sessionId into claude, so it stays in Skein only")
+                            marks.update { it.claudeRenameSent(sessionId, name) }
+                        }
+                        RenameGate.Decision.SEND -> if (target != null) sendRename(target, sessionId, name)
                     }
-                    RenameGate.Decision.SEND -> if (target != null) sendRename(target, sessionId, name)
+                    shown
+                }
+                if (shown == null) continue
+                bySession[sessionId] = shown
+                if (target != null) {
+                    byThread[target.thread.id] = shown
+                    threadOf[sessionId] = target.thread.id
                 }
             }
+            showRenameHolds(bySession, byThread, threadOf)
         } catch (_: ProcessCanceledException) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (!renameLookFailed) LOG.warn("Skein could not look at the renames waiting for Claude Code", e)
             renameLookFailed = true
+            // a look that failed knows nothing: no row keeps a clock from an older one, and the next look starts afresh
+            renameHolds.value = emptyMap()
+            renameHoldsBySession = emptyMap()
+        }
+    }
+
+    /**
+     * Publishes what holds the waiting renames back: [byThread] to the rows, [bySession] kept for the next look, and a
+     * line in idea.log for each hold that lasted ([RenameHoldLog]), with the thread from [threadOf] when one holds the
+     * session. Confined.
+     */
+    private fun showRenameHolds(bySession: Map<String, RenameGate.Hold>, byThread: Map<String, RenameGate.Hold>, threadOf: Map<String, String>) {
+        renameHoldsBySession = bySession
+        renameHolds.value = byThread
+        for ((sessionId, hold) in renameHoldLog.look(bySession, now())) {
+            val where = threadOf[sessionId]?.let { "thread $it" } ?: "no thread"
+            LOG.info("Skein holds the rename waiting for session $sessionId ($where): ${hold.why}")
         }
     }
 
@@ -1286,6 +1351,9 @@ class ThreadService(private val project: Project, private val scope: CoroutineSc
                 val sent = gone
                 scope.launch(confined) {
                     renamesOnTheirWay -= sessionId
+                    // turned down right before the line (the last look, the tab not ready, or the name changed meanwhile): the
+                    // row says so on the next look, which tries again
+                    if (sent) renamesRefused -= sessionId else renamesRefused[sessionId] = name
                     if (sent) {
                         SessionMarksService.getInstance(project).update { it.claudeRenameSent(sessionId, name) }
                         // only once it stopped waiting, so the confirmation never meets it still there

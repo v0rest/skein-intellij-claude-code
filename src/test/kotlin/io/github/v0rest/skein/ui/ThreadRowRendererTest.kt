@@ -6,12 +6,14 @@ import io.github.v0rest.skein.git.WorktreeCounts
 import io.github.v0rest.skein.paths.PathStyle
 import io.github.v0rest.skein.testutil.Fixture
 import io.github.v0rest.skein.threads.ContextUse
+import io.github.v0rest.skein.threads.RenameGate
 import io.github.v0rest.skein.threads.SkeinThread
 import io.github.v0rest.skein.threads.ThreadColor
 import io.github.v0rest.skein.threads.ThreadState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Color
@@ -28,8 +30,8 @@ class ThreadRowRendererTest {
     private val list = JList<SkeinThread>()
     private val now = 1_000_000_000L
 
-    private fun thread(name: String = "acme", color: ThreadColor? = null, worktree: String? = null, sessionCwd: String? = null) =
-        SkeinThread("t1", project, null, name, ThreadState.Idle, now - 3 * 60_000, 0, null, color = color, sessionCwd = sessionCwd, worktree = worktree)
+    private fun thread(name: String = "acme", color: ThreadColor? = null, worktree: String? = null, sessionCwd: String? = null, pinned: Boolean = false) =
+        SkeinThread("t1", project, null, name, ThreadState.Idle, now - 3 * 60_000, 0, null, pinned = pinned, color = color, sessionCwd = sessionCwd, worktree = worktree)
 
     private fun render(
         thread: SkeinThread,
@@ -43,10 +45,11 @@ class ThreadRowRendererTest {
         showContext: Boolean = true,
         worktreeCounts: Map<String, WorktreeCounts> = emptyMap(),
         base: String? = project,
+        renameWaits: Map<String, RenameGate.Hold> = emptyMap(),
     ): TwoLineRow {
         // the list gives every row its own width, as it does in the tool window
         list.setSize(width, 400)
-        val renderer = ThreadRowRenderer(inFront = { inFront }, showAge = { showAge }, previews = { previews }, showPreview = { showPreview }, contexts = { contexts }, showContext = { showContext }, worktreeCounts = { worktreeCounts }, base = { base }, now = { now })
+        val renderer = ThreadRowRenderer(inFront = { inFront }, showAge = { showAge }, previews = { previews }, showPreview = { showPreview }, contexts = { contexts }, showContext = { showContext }, worktreeCounts = { worktreeCounts }, base = { base }, renameWaits = { renameWaits }, now = { now })
         val row = renderer.getListCellRendererComponent(list, thread, 0, selected, false) as TwoLineRow
         row.setSize(width, row.preferredSize.height)
         row.doLayout()
@@ -197,6 +200,38 @@ class ThreadRowRendererTest {
         assertEquals("<html>idle", crowded.toolTipText)
         val markup = """<img src="https://example.test/x.png">""" + "x".repeat(120)
         assertEquals("<html>idle", render(thread(), previews = mapOf("t1" to markup)).toolTipText)
+    }
+
+    /** A rename waiting for Claude Code: a small icon right after the name, the reason in the tooltip, and in the spoken name. */
+    @Test
+    fun aWaitingRenameShowsItsIconAfterTheName() {
+        val row = render(thread(name = "Fix login"), renameWaits = mapOf("t1" to RenameGate.Hold.BUSY))
+        assertTrue(row.renameWait.isVisible)
+        assertSame(SkeinIcons.RENAME_WAITS, row.renameWait.icon)
+        assertTrue("after the name: ${row.renameWait.bounds} ${row.title.bounds}", row.renameWait.x >= row.title.x + row.title.width)
+        assertTrue("before the age: ${row.renameWait.bounds} ${row.age.bounds}", row.renameWait.x + row.renameWait.width <= row.age.x)
+        assertEquals("<html>idle<br>Rename in Claude Code waits until claude is idle", row.toolTipText)
+        assertTrue(row.accessibleContext.accessibleName, row.accessibleContext.accessibleName.startsWith("Fix login, idle, rename in Claude Code waits"))
+    }
+
+    @Test
+    fun noIconWithoutARenameWaitingForThatThread() {
+        val row = render(thread(name = "Fix login"), renameWaits = mapOf("t2" to RenameGate.Hold.BUSY))
+        assertFalse(row.renameWait.isVisible)
+        assertEquals("<html>idle", row.toolTipText)
+        assertFalse(row.accessibleContext.accessibleName.contains("rename"))
+    }
+
+    /** With a pin as well the icon comes after it, and a long name gives way to both, never the age. */
+    @Test
+    fun aLongNameGivesWayToThePinAndTheIcon() {
+        val row = render(thread(name = "a".repeat(120), pinned = true), renameWaits = mapOf("t1" to RenameGate.Hold.INPUT))
+        assertTrue("the name is cut", row.title.width < row.title.preferredSize.width)
+        assertTrue("the pin after the name", row.pin.x >= row.title.x + row.title.width)
+        assertTrue("the icon after the pin: ${row.renameWait.bounds} ${row.pin.bounds}", row.renameWait.x >= row.pin.x + row.pin.width)
+        assertEquals("the icon is not squeezed", row.renameWait.preferredSize.width, row.renameWait.width)
+        assertTrue("before the age: ${row.renameWait.bounds} ${row.age.bounds}", row.renameWait.x + row.renameWait.width <= row.age.x)
+        assertTrue("the cut name leads the tooltip", row.toolTipText.startsWith("<html>" + "a".repeat(120) + "<br>idle<br>Rename in Claude Code waits"))
     }
 
     @Test

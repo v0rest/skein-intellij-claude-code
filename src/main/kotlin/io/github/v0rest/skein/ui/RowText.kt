@@ -2,6 +2,7 @@ package io.github.v0rest.skein.ui
 
 import com.intellij.openapi.util.text.StringUtil
 import io.github.v0rest.skein.threads.ContextUse
+import io.github.v0rest.skein.threads.RenameGate
 import io.github.v0rest.skein.threads.SkeinThread
 import io.github.v0rest.skein.threads.ThreadState
 
@@ -12,17 +13,35 @@ object RowText {
 
     /**
      * One thing on each line: the name when the row cuts it ([cutName]), the state words with when claude last answered
-     * and the state's hint, if it has one ([StatusText.tooltipHint]), the model and the context in use ([context]), then a
-     * worktree's [lines] ([WorktreeBadge.tooltip]). No preview and no path: the row shows what fits of the one and names
+     * and the state's hint, if it has one ([StatusText.tooltipHint]), what holds back a rename waiting for Claude Code
+     * ([renameWait], [RowText.renameWait]), the model and the context in use ([context]), then a worktree's [lines]
+     * ([WorktreeBadge.tooltip]). No preview and no path: the row shows what fits of the one and names
      * the folder or the worktree of the other. Always HTML with every line escaped: names come from Claude Code, git and
      * the user, and a tooltip that starts with `<html>` is read as HTML, remote images included, so none of them can
      * ever be markup. A worktree line that wrapped gives the tooltip a width ([WorktreeBadge.html]), [widthPx] or the
      * scaled default.
      */
-    fun tooltip(thread: SkeinThread, cutName: String? = null, context: ContextUse? = null, now: Long = 0, lines: List<String> = emptyList(), widthPx: Int? = null): String {
+    fun tooltip(
+        thread: SkeinThread,
+        cutName: String? = null,
+        context: ContextUse? = null,
+        now: Long = 0,
+        lines: List<String> = emptyList(),
+        widthPx: Int? = null,
+        renameWait: RenameGate.Hold? = null,
+    ): String {
         val state = listOfNotNull(StatusText.tooltipLine(thread.state), context?.let { answered(it, now) }).joinToString(" · ")
         val hint = StatusText.tooltipHint(thread.state)?.let { WorktreeBadge.wrap(it, indent = 0) }.orEmpty()
-        return WorktreeBadge.html(listOfNotNull(cutName, state) + hint + listOfNotNull(context?.tooltipBase) + lines, widthPx)
+        return WorktreeBadge.html(listOfNotNull(cutName, state) + hint + listOfNotNull(renameWait?.let(::renameWait), context?.tooltipBase) + lines, widthPx)
+    }
+
+    /** What holds back a rename waiting for Claude Code, and so what lets it go, in a line that fits the tooltip unwrapped. */
+    fun renameWait(hold: RenameGate.Hold): String = when (hold) {
+        RenameGate.Hold.NOT_RUNNING -> "Rename in Claude Code waits until the tab runs this session"
+        RenameGate.Hold.VIM_MODE -> "Rename in Claude Code waits while vim mode is on"
+        RenameGate.Hold.INPUT -> "Rename in Claude Code waits for your next message in the tab"
+        RenameGate.Hold.BUSY -> "Rename in Claude Code waits until claude is idle"
+        RenameGate.Hold.LAST_LOOK -> "Rename in Claude Code waits for the checks before typing"
     }
 
     /**

@@ -53,6 +53,13 @@ object SkeinIcons {
     /** The orange ring with [glyph] in it. */
     internal fun forGlyph(glyph: WaitGlyph): Icon = WAIT_ICONS.getValue(glyph)
 
+    /**
+     * The small clock after a thread's name while a rename waits for Claude Code ([io.github.v0rest.skein.threads.RenameGate]),
+     * in the grey of the platform's line icons such as the pin beside it. The 2026.3 platform has no clock or hourglass of
+     * its own but History's.
+     */
+    val RENAME_WAITS: Icon = ClockIcon(JBColor(Color(0x6C707E), Color(0xCED0D6)))
+
     /** The grey question mark of a thread whose state is not known. */
     private val UNKNOWN: Icon = QuestionIcon(QUIET_COLOR)
 
@@ -92,6 +99,33 @@ object SkeinIcons {
                 val d = JBUI.scale(8)
                 val offset = (iconWidth - d) / 2
                 if (filled) g2.fillOval(x + offset, y + offset, d, d) else g2.drawOval(x + offset, y + offset, d - 1, d - 1)
+            } finally {
+                g2.dispose()
+            }
+        }
+    }
+
+    /** A clock face about 11 px wide, its hands at three o'clock, in [color]. */
+    private class ClockIcon(private val color: Color) : Icon {
+        override fun getIconWidth(): Int = JBUI.scale(16)
+
+        override fun getIconHeight(): Int = JBUI.scale(16)
+
+        override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+                g2.color = color
+                val stroke = JBUIScale.scale(1.2f)
+                g2.stroke = BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                val face = JBUIScale.scale(11f) - stroke
+                val offset = (iconWidth - face) / 2f
+                g2.draw(Ellipse2D.Float(x + offset, y + offset, face, face))
+                val cx = x + iconWidth / 2f
+                val cy = y + iconHeight / 2f
+                g2.draw(Line2D.Float(cx, cy, cx, cy - JBUIScale.scale(3.2f)))
+                g2.draw(Line2D.Float(cx, cy, cx + JBUIScale.scale(2.4f), cy))
             } finally {
                 g2.dispose()
             }

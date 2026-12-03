@@ -141,7 +141,10 @@ tab and text another tool puts into claude's input, such as an @-mention Claude 
 editor - in those cases send one message first or untick the box. With Claude Code in vim mode (`editorMode` in its
 settings or in the project's), where typed text runs as commands, the box is greyed out, ticked while a rename waits,
 nothing is typed, and a rename already waiting goes once vim mode is off again, unless you change or clear the name
-meanwhile. A History session gets the name once you open it and send it a message, after an IDE restart too. Because the
+meanwhile. A History session gets the name once you open it and send it a message, after an IDE restart too. While a
+thread's rename waits, a small clock follows its name on the row, and the row's tooltip says what it waits for: the
+session running in that tab, vim mode off, your next message, claude idle, or the checks right before typing, which
+have not passed yet. A reason that lasts ten seconds goes to idea.log with the session, never the name. Because the
 tab is a shell underneath claude, such a name holds letters, digits, spaces and `- _ . , : + # /` only, up to 100
 characters, and the dialog says when a name cannot go. Once the transcript shows Claude Code took the name, Skein drops
 its own, so a later `/rename` in claude is followed again. An empty name clears only the Skein name. The editor tab
@@ -458,9 +461,11 @@ claude for the end-to-end tests is a POSIX script, so those tests skip on Window
   tab's shell that runs that session, the draft guard's keys, a just-started claude dirty until its first turn, an Enter
   that counts only once a turn follows it within five seconds and never with a modifier, after a `\` or while claude is
   not idle, the pause after the last key, the actions that count as typing, every part of the last look before the line
-  goes, vim mode in either settings file), the waiting renames kept over a restart, replaced,
-  carried along with the name and pruned, and Claude Code's own record dropping the Skein name, with tripwires that
-  Skein types into a terminal in two places only and `/rename` from one call right after its last look.
+  goes, vim mode in either settings file), what holds a waiting rename back over every look, the one you must act on
+  named first, the row's clock and tooltip line, and which holds reach idea.log, the waiting renames kept over a
+  restart, replaced, carried along with the name and pruned, and Claude Code's own record dropping the Skein name,
+  with tripwires that Skein types into a terminal in two places only and `/rename` from one call right after its last
+  look.
 - Unit tests for the Windows rules, which run on macOS with Windows-shaped input as well - the path rules over a
   generated corpus (either separator, case, drive letters, UNC and `\\?\` paths, a `..`, names ending in a dot or a
   space, a `ſ` or a Kelvin sign that NTFS keeps apart from s and k), git's forward-slash worktree list, the FILETIME
@@ -579,10 +584,12 @@ click closes it, ends claude, its status file and its row, and that New Thread i
 claude
 with the worktree as its `cwd` while the repository's `git status` stays clean. Two more check the trust question of a
 fresh folder - the thread's row says claude asks about trust until the answer, and New Thread in Worktree… warns about
-a repository nobody trusted yet. Three check Rename with Also rename in Claude Code - on an idle thread the transcript
-gets the name as its custom title, and with a draft typed or text pasted into the thread's tab nothing reaches the
-transcript while it sits there. Each of them first sends claude one short prompt, since a thread's first rename waits
-for its first message, so these three cost a few tokens. Three check the IDE's restore of a branch's workspace - a
+a repository nobody trusted yet. Four check Rename with Also rename in Claude Code - on an idle thread the transcript
+gets the name as its custom title and the row's tooltip loses its rename line, asked for while claude works the rename
+waits, the tooltip says until claude is idle, and then it goes, and with a draft typed or text pasted into the thread's
+tab nothing reaches the transcript while it sits there and the tooltip says the rename waits for your next message.
+Each of them first sends claude one prompt, since a thread's first rename waits for its first message, so these four
+cost up to about ten thousand tokens. Three check the IDE's restore of a branch's workspace - a
 checkout through the IDE to another branch and back keeps an idle thread's claude, the same process, its tab in the
 editor and in front, and its row, and claude answers a prompt after. After a first turn, the IDE's own clear of the
 workspace, what Rollback runs, ends claude, leaves none behind and brings the thread back as a Resume, whose second
